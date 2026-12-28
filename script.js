@@ -1,6 +1,6 @@
 // 実機検証版。実データは利用者の同意とWorkerの有効化が必要。
 // Cloudflare版専用ショートカット名。
-const SHORTCUT_NAME = "夢占い睡眠取得CFAI";
+const SHORTCUT_NAME = "夢占い睡眠取得AI";
 // 作成・動作確認後に発行したiCloud共有リンクをここに貼り付ける。
 const SHORTCUT_SHARE_URL = ""; // AI版ショートカットの共有リンクを発行後に設定
 // CloudflareでWorkerをデプロイしたら、発行されたHTTPSのURLに変更する。
