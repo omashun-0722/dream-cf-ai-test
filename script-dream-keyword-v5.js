@@ -1,8 +1,9 @@
+// ファイル読み込み対応版。index.html と script-dream-keyword-v5.js の内容を更新する。
 // 実機検証版。実データは利用者の同意とWorkerの有効化が必要。
 // Cloudflare版専用ショートカット名。
 const SHORTCUT_NAME = "夢占い睡眠取得AI";
 // 作成・動作確認後に発行したiCloud共有リンクをここに貼り付ける。
-const SHORTCUT_SHARE_URL = "https://www.icloud.com/shortcuts/498d0024ea594d048957c4ccf5fccf04"; // AI版ショートカットの共有リンクを発行後に設定
+const SHORTCUT_SHARE_URL = "https://www.icloud.com/shortcuts/498d0024ea594d048957c4ccf5fccf04";
 // CloudflareでWorkerをデプロイしたら、発行されたHTTPSのURLに変更する。
 const API_ENDPOINT = "https://dream-fortune-cf-ai.shishamo034.workers.dev/api/dream";
 const $ = id => document.getElementById(id);
@@ -16,12 +17,12 @@ let sampleMode = false;
 let requestController = null;
 let generationId = 0;
 const stageAliases = new Map(Object.entries({
-  "コア":"core", "コア睡眠":"core", core:"core", "深い":"deep", "深い睡眠":"deep", deep:"deep",
+  "light":"core", "浅い":"core", "浅い睡眠":"core", "light sleep":"core", "wake":"awake", "awake":"awake", "restless":"unknown", "unknown":"unknown", "sleep":"asleep", "コア":"core", "コア睡眠":"core", core:"core", "深い":"deep", "深い睡眠":"deep", deep:"deep",
   "レム":"rem", "レム睡眠":"rem", rem:"rem", "覚醒":"awake", "起きている":"awake", awake:"awake",
   "睡眠":"asleep", "睡眠中":"asleep", "睡眠（未分類）":"asleep", asleep:"asleep", asleepunspecified:"asleep",
   "ベッドにいる":"inBed", "就床中":"inBed", inbed:"inBed"
 }));
-const stageLabels = {core:"コア", deep:"深い", rem:"レム", awake:"覚醒", asleep:"睡眠（詳細なし）", inBed:"就床のみ", unknown:"未分類", conflict:"重複・判定不能"};
+const stageLabels = {core:"コア／浅い睡眠", deep:"深い", rem:"レム", awake:"覚醒", asleep:"睡眠（詳細なし）", inBed:"就床のみ", unknown:"未分類", conflict:"重複・判定不能"};
 
 function showView(view) {
   [homeView, gateView, loadingView, resultView].forEach(section => {
@@ -89,6 +90,173 @@ function summarizeSleep(rows) {
     stage_minutes:Object.fromEntries(Object.entries(ms).map(([k,v])=>[k,round(v)]))};
 }
 
+// ファイルはブラウザ内だけで読み取る。名前・日時・元のデータは送信しない。
+let importedSessions = [];
+let fileReadId = 0;
+const MAX_FILE_BYTES = 5*1024*1024;
+const MAX_FILE_ROWS = 20000;
+const SESSION_GAP = 3*3600000;
+function dateForFile(value, allowLocal=false) {
+  if(typeof value !== "string") throw new Error("日時が文字列ではありません。");
+  let v=value.trim().replace(" ","T");
+  const m=v.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?$/);
+  if(!m || (!m[7] && !allowLocal)) throw new Error("日時は2026-01-01T23:00:00+09:00のような形式にしてください。");
+  const [y,mo,d,h,min,sec]=m.slice(1,7).map(x=>Number(x||0));
+  if(y<1900||mo<1||mo>12||d<1||d>new Date(Date.UTC(y,mo,0)).getUTCDate()||h>23||min>59||sec>59) throw new Error("存在しない日時があります。");
+  const n=Date.parse(v);
+  if(!Number.isFinite(n)) throw new Error("日時が不正です。");
+  return n;
+}
+function fileInterval(start,end,stage,allowLocal=false) {
+  const s=dateForFile(start,allowLocal), e=dateForFile(end,allowLocal);
+  if(e<=s || e-s>48*3600000 || typeof stage!=="string" || !stage.trim()) throw new Error("終了日時・睡眠段階を確認してください。");
+  const mapped=stageAliases.get(stage.trim().toLowerCase()) || "unknown";
+  return {start:new Date(s).toISOString(),end:new Date(e).toISOString(),stage:mapped};
+}
+function parseCSV(text) {
+  const rows=[]; let row=[], value="", quoted=false, afterQuote=false;
+  const pushField=()=>{row.push(value);value="";afterQuote=false;};
+  const pushRow=()=>{pushField();if(row.some(s=>s.trim())) rows.push(row);row=[];if(rows.length>MAX_FILE_ROWS+1) throw new Error("CSVが大きすぎます。");};
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(quoted){
+      if(c==='"' && text[i+1]==='"'){value+='"';i++;}
+      else if(c==='"'){quoted=false;afterQuote=true;}
+      else value+=c;
+    } else if(c===","){pushField();}
+    else if(c==="\n" || c==="\r"){if(c==="\r"&&text[i+1]==="\n") i++;pushRow();}
+    else if(c==='"' && !value && !afterQuote){quoted=true;}
+    else if(afterQuote || c==='"'){throw new Error("CSVの引用符が不正です。");}
+    else value+=c;
+  }
+  if(quoted) throw new Error("CSVの引用符が閉じられていません。");
+  if(value || row.length || afterQuote) pushRow();
+  if(rows.length<2) throw new Error("CSVに睡眠記録がありません。");
+  const headers=rows.shift().map(h=>h.trim().toLowerCase());
+  const findHeader=names=>headers.findIndex(h=>names.includes(h));
+  const si=findHeader(["start","starttime","start_time","開始","開始日時"]);
+  const ei=findHeader(["end","endtime","end_time","終了","終了日時"]);
+  const ti=findHeader(["stage","sleepstage","sleep_stage","睡眠段階","ステージ"]);
+  if([si,ei,ti].includes(-1)) throw new Error("CSVにはstart・end・stageの列が必要です。");
+  return rows.map((r,i)=>{
+    if(r.length!==headers.length) throw new Error(`CSVの${i+2}行目の列数が異なります。`);
+    return fileInterval(r[si],r[ei],r[ti]);
+  });
+}
+function splitIntervals(rows){
+  if(rows.length>MAX_FILE_ROWS) throw new Error("記録件数が多すぎます。期間を絞ってください。");
+  rows.sort((a,b)=>Date.parse(a.start)-Date.parse(b.start));
+  let end=-Infinity, group=[], groups=[];
+  for(const r of rows){
+    const st=Date.parse(r.start), en=Date.parse(r.end);
+    if(group.length && st-end>=SESSION_GAP){groups.push(group);group=[];end=-Infinity;}
+    group.push(r);end=Math.max(end,en);
+  }
+  if(group.length) groups.push(group);
+  return groups;
+}
+// Fitbit形式のうち、levels.data と levels.shortData に記録された睡眠段階に対応。
+// shortDataの覚醒を優先し、元の段階と同じ時間を二重計上しない。
+function parseFitbitSession(session) {
+  const data=session.levels.data;
+  const short=session.levels.shortData ?? [];
+  if(!Array.isArray(short) || !data.length || data.length+short.length>2000) throw new Error("睡眠段階がないか、1回の記録件数が多すぎます。");
+  const entry=x=>{
+    if(!x || !Number.isFinite(x.seconds) || x.seconds<=0 || x.seconds>172800 || typeof x.level!=="string") throw new Error("Fitbit形式の睡眠段階が不正です。");
+    const s=dateForFile(x.dateTime,true);
+    return {s,e:s+x.seconds*1000,stage:stageAliases.get(x.level.toLowerCase())||"unknown"};
+  };
+  const base=data.map(entry), wake=short.map(entry);
+  // shortData は本来の区間内の短い覚醒を表す。範囲外の短時間記録は採用しない。
+  if(wake.some(x=>x.stage!=="awake" || !base.some(b=>b.s<x.e&&b.e>x.s))) throw new Error("短い覚醒区間の形式が不正です。");
+  const points=[...new Set([...base,...wake].flatMap(x=>[x.s,x.e]))].sort((a,b)=>a-b);
+  const out=[];
+  for(let i=0;i<points.length-1;i++){
+    const s=points[i],e=points[i+1],a=base.filter(x=>x.s<=s&&x.e>=e);
+    if(!a.length) continue;
+    const stages=[...new Set(a.map(x=>x.stage))];
+    const stage=wake.some(x=>x.s<=s&&x.e>=e)?"awake":stages.length===1?stages[0]:"unknown";
+    const last=out.at(-1);
+    if(last && last.stage===stage && Date.parse(last.end)===s) last.end=new Date(e).toISOString();
+    else out.push({start:new Date(s).toISOString(),end:new Date(e).toISOString(),stage});
+  }
+  return out;
+}
+function parseFileSessions(text,format){
+  const clean=text.replace(/^\uFEFF/,"");
+  let groups, localTime=false;
+  if(format==="csv") groups=splitIntervals(parseCSV(clean));
+  else{
+    const obj=JSON.parse(clean);
+    const records=Array.isArray(obj)?obj:Array.isArray(obj?.sleep)?obj.sleep:Array.isArray(obj?.records)?obj.records:Array.isArray(obj?.intervals)?obj.intervals:obj?.levels?[obj]:null;
+    if(!records || !records.length) throw new Error("対応する睡眠データの配列がありません。");
+    if(records.length>MAX_FILE_ROWS) throw new Error("記録件数が多すぎます。");
+    if(records.every(x=>Array.isArray(x?.levels?.data))){
+      localTime=records.some(x=>[...x.levels.data,...(Array.isArray(x.levels.shortData)?x.levels.shortData:[])].some(v=>typeof v?.dateTime==="string"&&!/(?:Z|[+-]\d{2}:\d{2})$/.test(v.dateTime)));
+      groups=records.map(parseFitbitSession);
+    } else {
+      groups=splitIntervals(records.map(x=>{
+        if(!x || typeof x!=="object") throw new Error("JSONに不正な行があります。");
+        return fileInterval(x.start??x.startTime??x.start_time,x.end??x.endTime??x.end_time,x.stage??x.sleepStage??x.sleep_stage);
+      }));
+    }
+  }
+  // 各候補を集計し、元の記録ではなく日時ラベル・集計だけを保持する。
+  if(groups.length>400) throw new Error("睡眠記録が多すぎます。期間を絞ってください。");
+  const sessions=[];
+  for(const g of groups){
+    if(!g.length) continue;
+    if(g.length>2000) throw new Error("1回の睡眠記録の件数が2000件を超えています。ファイルの期間を絞ってください。");
+    const summary=summarizeSleep(g);
+    if(summary.sleep_minutes<=0) continue;
+    const start=Math.min(...g.map(x=>Date.parse(x.start))),end=Math.max(...g.map(x=>Date.parse(x.end)));
+    const label=`${new Date(start).toLocaleString("ja-JP",{month:"numeric",day:"numeric",year:"numeric",hour:"2-digit",minute:"2-digit"})} 〜 ${new Date(end).toLocaleString("ja-JP",{month:"numeric",day:"numeric",year:"numeric",hour:"2-digit",minute:"2-digit"})}（睡眠 ${summary.sleep_minutes}分）`;
+    sessions.push({summary,label,end});
+  }
+  if(!sessions.length) throw new Error("睡眠と判定できる段階がありません。");
+  return {sessions:sessions.sort((a,b)=>b.end-a.end),localTime};
+}
+function clearFileImport(){
+  fileReadId++;
+  importedSessions=[];
+  $("sleep-file").value="";
+  $("file-status").textContent="";
+  $("file-session").replaceChildren();
+  $("file-options").hidden=true;
+  $("file-panel").hidden=true;
+}
+async function readSleepFile(file){
+  if(!file) return;
+  clearFileImport();
+  const id=fileReadId;
+  $("file-panel").hidden=false;
+  $("file-status").textContent="端末内でファイルを読み込んでいます…";
+  try{
+    const ext=file.name.split(".").pop().toLowerCase();
+    if(!["csv","json"].includes(ext)) throw new Error("CSVまたはJSONの睡眠ファイルを選んでください。ZIPは解凍し、対応する睡眠ファイルを選んでください。");
+    if(file.size<=0 || file.size>MAX_FILE_BYTES) throw new Error("ファイルは5MB以下にしてください。");
+    const bytes=await file.arrayBuffer();
+    if(id!==fileReadId) return;
+    const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+    const result=parseFileSessions(text,ext);
+    if(id!==fileReadId) return;
+    importedSessions=result.sessions;
+    for(const [i,item] of importedSessions.entries()){
+      const option=document.createElement("option");
+      option.value=String(i);option.textContent=item.label;
+      $("file-session").append(option);
+    }
+    $("file-session").value="0";
+    $("file-options").hidden=false;
+    $("file-status").textContent=`${importedSessions.length}件の睡眠記録が見つかりました。${result.localTime?" タイムゾーンのないFitbit形式の日時は端末の現地時刻として解釈しています。":""}使用する記録を選択してください。`;
+  } catch(e){
+    if(id!==fileReadId) return;
+    importedSessions=[];
+    $("file-options").hidden=true;
+    $("file-status").textContent="読み込めませんでした：" + (e instanceof SyntaxError?"JSONの形式が不正です。":e instanceof TypeError?"UTF-8形式のCSV・JSONを使用してください。":e.message);
+  }
+}
+
 function updateDreamKeywordUI() {
   const value = $("dream-keyword").value;
   const hasKeyword = value.trim().length > 0;
@@ -101,13 +269,16 @@ function updateDreamKeywordUI() {
 }
 
 function renderSleepData(rows, isSample=false) {
-  sleepSummary=summarizeSleep(rows);
+  renderSleepSummary(summarizeSleep(rows), isSample, isSample ? rows : null);
+}
+function renderSleepSummary(summary, isSample=false, sampleRows=null) {
+  sleepSummary=summary;
   if(sleepSummary.sleep_minutes <= 0) throw new Error("睡眠と判定された区間がありません。");
   sampleMode=isSample;
-  $("sleep-count").textContent=`${rows.length}区間を取得しました。睡眠と判定された時間：${sleepSummary.sleep_minutes}分。`;
+  $("sleep-count").textContent=`${summary.interval_count}区間を取得しました。睡眠と判定された時間：${sleepSummary.sleep_minutes}分。`;
   // 実データの日時や元JSONは受信直後に集計し、結果画面にも残さない。
   $("sleep-json").hidden=!isSample;
-  $("sleep-json").textContent=isSample ? JSON.stringify(rows,null,2) : "";
+  $("sleep-json").textContent=isSample ? JSON.stringify(sampleRows,null,2) : "";
   $("sleep-data-heading").textContent=isSample ? "架空の睡眠データ" : "取得した睡眠データ（集計）";
   $("result-intro").textContent=`${isSample ? "架空の" : ""}眠りの記録から生まれた、創作の夢占いです。`;
   $("gate-prompt").value=JSON.stringify(sleepSummary,null,2);
@@ -115,7 +286,7 @@ function renderSleepData(rows, isSample=false) {
   $("dream-keyword").value = "";
   updateDreamKeywordUI();
   $("sleep-prompt").value=JSON.stringify(sleepSummary,null,2);
-  $("gate-summary").textContent=`${isSample ? "架空のデータ：" : "睡眠データ："}${rows.length}区間を取得しました。集計情報と任意のキーワードを、同意後にAIに送信します。`;
+  $("gate-summary").textContent=`${isSample ? "架空のデータ：" : "睡眠データ："}${summary.interval_count}区間を取得しました。集計情報と任意のキーワードを、同意後にAIに送信します。`;
   $("gate-status").textContent="";
   $("ai-consent").checked=false;
   showView(gateView);
@@ -252,6 +423,7 @@ function openShortcutSetup() {
 }
 
 function startShortcut() {
+  clearFileImport();
   homeStatus.textContent = "";
   if (!/^https?:$/.test(location.protocol)) {
     homeStatus.textContent = "HTTPまたはHTTPSで公開したページをiPhoneのSafariで開いてください。";
@@ -268,6 +440,7 @@ function startShortcut() {
 }
 
 function reset() {
+  clearFileImport();
   ++generationId;
   if(requestController) requestController.abort();
   requestController=null;
@@ -293,6 +466,19 @@ function reset() {
   window.scrollTo({top: 0, behavior: "smooth"});
 }
 
+$("file-start").addEventListener("click",()=>{$("sleep-file").click();});
+$("sleep-file").addEventListener("change",event=>{
+  const file=event.target.files?.[0];
+  if(file) readSleepFile(file);
+});
+$("file-clear").addEventListener("click",clearFileImport);
+$("file-use").addEventListener("click",()=>{
+  const selected=importedSessions[Number($("file-session").value)];
+  if(!selected) return;
+  const summary=selected.summary;
+  clearFileImport();
+  renderSleepSummary(summary,false);
+});
 document.querySelector("#setup-button").addEventListener("click", openShortcutSetup);
 document.querySelector("#start-button").addEventListener("click", startShortcut);
 document.querySelector("#reset-button").addEventListener("click", reset);
@@ -313,6 +499,7 @@ $("gate-back").addEventListener("click",reset);
 $("generate-button").addEventListener("click",generateDream);
 $("dream-keyword").addEventListener("input",updateDreamKeywordUI);
 $("sample-button").addEventListener("click",()=>{
+  clearFileImport();
   // 架空のデータのみ。実際の利用者の記録はコードに含めない。
   const stages=[["コア",100],["深い",45],["コア",100],["レム",45],["覚醒",5],["コア",65],["レム",50]];
   let t=Date.parse("2026-01-01T00:00:00+09:00");
@@ -320,5 +507,5 @@ $("sample-button").addEventListener("click",()=>{
   renderSleepData(rows,true);
 });
 window.addEventListener("hashchange", receiveSleepData);
-window.addEventListener("pagehide", () => { if(sleepSummary || requestController) reset(); });
+window.addEventListener("pagehide", () => { if(sleepSummary || requestController) reset(); else clearFileImport(); });
 receiveSleepData();
