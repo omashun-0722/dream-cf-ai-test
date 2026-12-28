@@ -8,7 +8,7 @@
   <meta name="description" content="睡眠の集計情報から、Workers AIで夢の物語を創作する検証用デモです。">
   <title>自動夢占いデモ</title>
   <link rel="stylesheet" href="style.css?v=cf-ai-real-2">
-  <script src="script-dream-keyword-v5.js?v=20261229-structured" defer></script>
+  <script src="script-dream-keyword-v5.js?v=20261229-sessions" defer></script>
   <style>
     .dream-keyword-panel { margin: 0 0 16px; padding: 14px; border: 1px solid var(--line, #e1e2d9); border-radius: 14px; background: #f7f7f1; }
     .dream-keyword-panel label { display: block; font-weight: 700; color: #41483e; }
@@ -18,6 +18,17 @@
     .sleep-file-panel p { margin:0 0 8px; overflow-wrap:anywhere; }
     .sleep-file-panel select { display:block; width:100%; box-sizing:border-box; padding:10px; margin:8px 0; border-radius:10px; border:1px solid #d7dcd0; background:#fff; color:#41483e; font:inherit; font-size:16px; }
     .dream-keyword-count { font-size: 11px; color: #686c63; text-align: right; margin: 0; }
+    .shortcut-session-list { display: grid; gap: 10px; margin-bottom: 18px; }
+    .shortcut-session-option { display: flex; align-items: center; gap: 12px; padding: 15px; border: 1px solid #dedfd6; border-radius: 14px; background: #faf9f4; cursor: pointer; }
+    .shortcut-session-option:has(input:checked) { border-color: #788b72; background: #edf1e8; }
+    .shortcut-session-option:focus-within { outline: 2px solid #788b72; outline-offset: 2px; }
+    .shortcut-session-option input { flex: 0 0 auto; width: 18px; height: 18px; margin: 0; accent-color: #788b72; }
+    .shortcut-session-content { display: grid; flex: 1; min-width: 0; gap: 4px; }
+    .shortcut-session-period { color: #555d51; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+    .shortcut-session-duration { color: #41483e; font-size: 21px; line-height: 1.4; }
+    .shortcut-session-detail { color: #686c63; font-size: 12px; }
+    .shortcut-session-help { margin: 0 0 16px; color: #686c63; font-size: 12px; line-height: 1.75; }
+    #shortcut-session-use:disabled { opacity: .45; cursor: not-allowed; transform: none; box-shadow: none; }
   </style>
 </head>
 <body>
@@ -27,7 +38,7 @@
         <span class="brand-mark" aria-hidden="true">☼</span>
         <span>自動夢占いデモ</span>
       </a>
-      <span class="header-note">Workers AI 物語・解釈分離版</span>
+      <span class="header-note">Workers AI 睡眠記録選択版</span>
     </header>
 
     <section class="view home-view" id="home-view">
@@ -66,6 +77,17 @@
       <button class="secondary-button setup-button" id="sample-button" type="button">架空の睡眠データで試す</button>
       <p class="privacy-note"><span aria-hidden="true">✳</span> ファイルは端末内で読み込みます。同意後、睡眠の集計値と任意で入力した夢のキーワードだけをCloudflare Workers AIへ送信します。集計値には覚醒区間数、状態の切り替わり、割合、前半・中盤・後半の主な状態が含まれます。日時・ファイル名・元の睡眠記録は送信しません。</p>
       <p class="privacy-note" id="home-status" role="status"></p>
+    </section>
+
+    <section class="view gate-view" id="shortcut-session-view" hidden>
+      <h1 id="shortcut-session-title" tabindex="-1">使用する睡眠記録を選択</h1>
+      <p class="intro" id="shortcut-session-summary" role="status"></p>
+      <div class="main-card gate-card">
+        <div class="shortcut-session-list" id="shortcut-session-list" role="radiogroup" aria-label="使用する睡眠記録"></div>
+        <p class="shortcut-session-help">記録のない時間が3時間以上ある場合は別の記録として表示しています。日時は端末のタイムゾーンで表示し、AIには送信しません。</p>
+        <button class="primary-button" id="shortcut-session-use" type="button" disabled>この記録で進む　→</button>
+        <button class="secondary-button setup-button" id="shortcut-session-back" type="button">最初に戻る</button>
+      </div>
     </section>
 
     <section class="view gate-view" id="gate-view" hidden>
