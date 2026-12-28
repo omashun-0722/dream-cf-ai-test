@@ -8,6 +8,7 @@ const SHORTCUT_SHARE_URL = "https://www.icloud.com/shortcuts/498d0024ea594d04895
 const API_ENDPOINT = "https://dream-fortune-cf-ai.shishamo034.workers.dev/api/dream";
 const $ = id => document.getElementById(id);
 const gateView = $("gate-view");
+const shortcutSessionView = $("shortcut-session-view");
 const homeView = document.querySelector("#home-view");
 const loadingView = document.querySelector("#loading-view");
 const resultView = document.querySelector("#result-view");
@@ -25,7 +26,7 @@ const stageAliases = new Map(Object.entries({
 const stageLabels = {core:"コア／浅い睡眠", deep:"深い", rem:"レム", awake:"覚醒", asleep:"睡眠（詳細なし）", inBed:"就床のみ", unknown:"未分類", conflict:"重複・判定不能"};
 
 function showView(view) {
-  [homeView, gateView, loadingView, resultView].forEach(section => {
+  [homeView, shortcutSessionView, gateView, loadingView, resultView].forEach(section => {
     section.hidden = section !== view;
   });
 }
@@ -127,6 +128,8 @@ function summarizeSleep(rows) {
 
 // ファイルはブラウザ内だけで読み取る。名前・日時・元のデータは送信しない。
 let importedSessions = [];
+// ショートカット側も端末内で同じ基準により分割する。
+let shortcutSessions = [];
 let fileReadId = 0;
 const MAX_FILE_BYTES = 5*1024*1024;
 const MAX_FILE_ROWS = 20000;
@@ -236,21 +239,88 @@ function parseFileSessions(text,format){
       }));
     }
   }
-  // 各候補を集計し、元の記録ではなく日時ラベル・集計だけを保持する。
+  return {sessions:summarizeSessions(groups),localTime};
+}
+
+// ファイル・ショートカット共通の集計。元の記録ではなく日時ラベル・集計だけを保持する。
+function summarizeSessions(groups){
   if(groups.length>400) throw new Error("睡眠記録が多すぎます。期間を絞ってください。");
   const sessions=[];
   for(const g of groups){
     if(!g.length) continue;
-    if(g.length>2000) throw new Error("1回の睡眠記録の件数が2000件を超えています。ファイルの期間を絞ってください。");
+    if(g.length>2000) throw new Error("1回の睡眠記録の件数が2000件を超えています。取得期間を絞ってください。");
     const summary=summarizeSleep(g);
     if(summary.sleep_minutes<=0) continue;
     const start=Math.min(...g.map(x=>Date.parse(x.start))),end=Math.max(...g.map(x=>Date.parse(x.end)));
-    const label=`${new Date(start).toLocaleString("ja-JP",{month:"numeric",day:"numeric",year:"numeric",hour:"2-digit",minute:"2-digit"})} 〜 ${new Date(end).toLocaleString("ja-JP",{month:"numeric",day:"numeric",year:"numeric",hour:"2-digit",minute:"2-digit"})}（睡眠 ${summary.sleep_minutes}分）`;
-    sessions.push({summary,label,end});
+    const periodLabel=`${new Date(start).toLocaleString("ja-JP",{month:"numeric",day:"numeric",year:"numeric",hour:"2-digit",minute:"2-digit"})} 〜 ${new Date(end).toLocaleString("ja-JP",{month:"numeric",day:"numeric",year:"numeric",hour:"2-digit",minute:"2-digit"})}`;
+    const label=`${periodLabel}（睡眠 ${summary.sleep_minutes}分）`;
+    sessions.push({summary,label,periodLabel,end});
   }
   if(!sessions.length) throw new Error("睡眠と判定できる段階がありません。");
-  return {sessions:sessions.sort((a,b)=>b.end-a.end),localTime};
+  return sessions.sort((a,b)=>b.end-a.end);
 }
+// 複数記録があるときだけiPhone用の選択画面を開く。
+// 選択中は元の日時・区間ではなく、端末内の集計値と表示ラベルのみを保持。
+function clearShortcutSessions(){
+  shortcutSessions=[];
+  $("shortcut-session-list").replaceChildren();
+  $("shortcut-session-summary").textContent="";
+  $("shortcut-session-use").disabled=true;
+}
+
+function formatSessionDuration(minutes){
+  const rounded=Math.round(minutes);
+  if(rounded<1) return minutes+"分";
+  const h=Math.floor(rounded/60), m=rounded%60;
+  return "約"+(h ? h+"時間" : "")+(m || !h ? m+"分" : "");
+}
+
+function showShortcutSessions(sessions){
+  clearShortcutSessions();
+  if(sessions.length===1){
+    renderSleepSummary(sessions[0].summary,false);
+    return;
+  }
+  shortcutSessions=sessions;
+  $("shortcut-session-summary").textContent=
+    `${sessions.length}件の睡眠記録が見つかりました。夢占いに使う記録を1件選んでください。`;
+  for(const [i,item] of sessions.entries()){
+    const label=document.createElement("label");
+    label.className="shortcut-session-option";
+    const radio=document.createElement("input");
+    radio.type="radio";
+    radio.name="shortcut-session";
+    radio.value=String(i);
+    const content=document.createElement("span");
+    content.className="shortcut-session-content";
+    const date=document.createElement("span");
+    date.className="shortcut-session-period";
+    date.textContent=item.periodLabel;
+    const duration=document.createElement("strong");
+    duration.className="shortcut-session-duration";
+    duration.textContent=formatSessionDuration(item.summary.sleep_minutes);
+    const detail=document.createElement("span");
+    detail.className="shortcut-session-detail";
+    detail.textContent=`睡眠 ${item.summary.sleep_minutes}分 ／ ${item.summary.interval_count}区間`;
+    content.append(date,duration,detail);
+    label.append(radio,content);
+    $("shortcut-session-list").append(label);
+  }
+  showView(shortcutSessionView);
+  window.scrollTo({top:0,behavior:"smooth"});
+  $("shortcut-session-title").focus({preventScroll:true});
+}
+
+function useShortcutSession(){
+  const checked=$("shortcut-session-list").querySelector('input[name="shortcut-session"]:checked');
+  if(!checked) return;
+  const i=Number(checked.value);
+  if(!Number.isInteger(i) || !shortcutSessions[i]) return;
+  const summary=shortcutSessions[i].summary;
+  clearShortcutSessions(); // 選択した集計値だけを残し、他の記録と日時ラベルは破棄する。
+  renderSleepSummary(summary,false);
+}
+
 function clearFileImport(){
   fileReadId++;
   importedSessions=[];
@@ -321,7 +391,7 @@ function renderSleepSummary(summary, isSample=false, sampleRows=null) {
   $("dream-keyword").value = "";
   updateDreamKeywordUI();
   $("sleep-prompt").value=JSON.stringify(sleepSummary,null,2);
-  $("gate-summary").textContent=`${isSample ? "架空のデータ：" : "睡眠データ："}${summary.interval_count}区間を取得しました。集計情報と任意のキーワードを、同意後にAIに送信します。`;
+  $("gate-summary").textContent=`${isSample ? "架空のデータ：" : "睡眠データ："}${summary.interval_count}区間（睡眠 ${summary.sleep_minutes}分）。この記録の集計情報と任意のキーワードを、同意後にAIに送信します。`;
   $("gate-status").textContent="";
   $("ai-consent").checked=false;
   showView(gateView);
@@ -450,7 +520,8 @@ function receiveSleepData() {
   try {
     if (hash.length > 300000) throw new Error("受信データが大きすぎます。");
     reset();
-    renderSleepData(parseSleepData(decodeURIComponent(hash.slice(7))));
+    const rows=parseSleepData(decodeURIComponent(hash.slice(7)));
+    showShortcutSessions(summarizeSessions(splitIntervals(rows)));
   } catch (error) {
     reset();
     homeStatus.textContent = error instanceof SyntaxError || error instanceof URIError ? "受信できませんでした：睡眠データの形式が不正です。" : `受信できませんでした：${error.message}`;
@@ -489,6 +560,7 @@ function startShortcut() {
 
 function reset() {
   clearFileImport();
+  clearShortcutSessions();
   ++generationId;
   if(requestController) requestController.abort();
   requestController=null;
@@ -543,6 +615,13 @@ document.querySelector("#copy-prompt").addEventListener("click", async () => {
     status.textContent = "自動コピーできませんでした。選択したテキストを手動でコピーしてください。";
   }
 });
+$("shortcut-session-list").addEventListener("change",event=>{
+  if(event.target?.name==="shortcut-session"){
+    $("shortcut-session-use").disabled=!$("shortcut-session-list").querySelector('input[name="shortcut-session"]:checked');
+  }
+});
+$("shortcut-session-use").addEventListener("click",useShortcutSession);
+$("shortcut-session-back").addEventListener("click",reset);
 $("gate-back").addEventListener("click",reset);
 $("generate-button").addEventListener("click",generateDream);
 $("dream-keyword").addEventListener("input",updateDreamKeywordUI);
@@ -555,5 +634,5 @@ $("sample-button").addEventListener("click",()=>{
   renderSleepData(rows,true);
 });
 window.addEventListener("hashchange", receiveSleepData);
-window.addEventListener("pagehide", () => { if(sleepSummary || requestController) reset(); else clearFileImport(); });
+window.addEventListener("pagehide", () => { if(sleepSummary || requestController || shortcutSessions.length) reset(); else {clearFileImport();clearShortcutSessions();} });
 receiveSleepData();
