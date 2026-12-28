@@ -146,7 +146,7 @@ async function generateDream(){
   const mode=sampleMode ? "sample" : "real";
   const id=++generationId;
   const ctrl=new AbortController();requestController=ctrl;
-  const timeout=setTimeout(()=>ctrl.abort(),90000);
+  const timeout=setTimeout(()=>ctrl.abort(),135000);
   $("loading-title").textContent="夢の物語を準備中";
   $("loading-message").textContent="AIが睡眠の集計情報から夢の物語を創作しています…";
   $("loading-caption").textContent="ゆっくり深呼吸してお待ちください";
