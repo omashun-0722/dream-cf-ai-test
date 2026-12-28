@@ -14,6 +14,7 @@ const loadingView = document.querySelector("#loading-view");
 const resultView = document.querySelector("#result-view");
 const homeStatus = document.querySelector("#home-status");
 let sleepSummary = null;
+let sleepIntervals = null;
 let sampleMode = false;
 let requestController = null;
 let generationId = 0;
@@ -56,6 +57,16 @@ function parseSleepData(text) {
     }
     return {start: row.start, end: row.end, stage: row.stage.trim()};
   }).sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+}
+
+// 選択した全区間の開始・終了の実際の日時と段階を統一する。
+// UTC表記に変換するが、元の日時（瞬間）・区間の長さ・重複・欠落は変更しない。
+function normalizeIntervals(rows) {
+  return rows.map(r => ({
+    start: new Date(Date.parse(r.start)).toISOString(),
+    end: new Date(Date.parse(r.end)).toISOString(),
+    stage: stageAliases.get(r.stage.toLowerCase()) || "unknown"
+  })).sort((a,b)=>Date.parse(a.start)-Date.parse(b.start));
 }
 
 // 重複時間を二重計上しない。詳細ステージと就床・未分類睡眠が重なる場合は詳細を優先。
@@ -126,7 +137,7 @@ function summarizeSleep(rows) {
     }};
 }
 
-// ファイルはブラウザ内だけで読み取る。名前・日時・元のデータは送信しない。
+// ファイルは端末内で読み取り、同意後に選択した区間と集計値だけを送る。ファイル名・他の項目は送らない。
 let importedSessions = [];
 // ショートカット側も端末内で同じ基準により分割する。
 let shortcutSessions = [];
@@ -242,25 +253,26 @@ function parseFileSessions(text,format){
   return {sessions:summarizeSessions(groups),localTime};
 }
 
-// ファイル・ショートカット共通の集計。元の記録ではなく日時ラベル・集計だけを保持する。
+// ファイル・ショートカット共通。候補の区間を端末内に保持し、選んだ記録だけを送信する。
 function summarizeSessions(groups){
   if(groups.length>400) throw new Error("睡眠記録が多すぎます。期間を絞ってください。");
   const sessions=[];
   for(const g of groups){
     if(!g.length) continue;
     if(g.length>2000) throw new Error("1回の睡眠記録の件数が2000件を超えています。取得期間を絞ってください。");
-    const summary=summarizeSleep(g);
+    const intervals=normalizeIntervals(g);
+    const summary=summarizeSleep(intervals);
     if(summary.sleep_minutes<=0) continue;
     const start=Math.min(...g.map(x=>Date.parse(x.start))),end=Math.max(...g.map(x=>Date.parse(x.end)));
     const periodLabel=`${new Date(start).toLocaleString("ja-JP",{month:"numeric",day:"numeric",year:"numeric",hour:"2-digit",minute:"2-digit"})} 〜 ${new Date(end).toLocaleString("ja-JP",{month:"numeric",day:"numeric",year:"numeric",hour:"2-digit",minute:"2-digit"})}`;
     const label=`${periodLabel}（睡眠 ${summary.sleep_minutes}分）`;
-    sessions.push({summary,label,periodLabel,end});
+    sessions.push({intervals,summary,label,periodLabel,end});
   }
   if(!sessions.length) throw new Error("睡眠と判定できる段階がありません。");
   return sessions.sort((a,b)=>b.end-a.end);
 }
 // 複数記録があるときだけiPhone用の選択画面を開く。
-// 選択中は元の日時・区間ではなく、端末内の集計値と表示ラベルのみを保持。
+// 選択中の候補は端末内だけに保持し、未選択の記録は送信しない。
 function clearShortcutSessions(){
   shortcutSessions=[];
   $("shortcut-session-list").replaceChildren();
@@ -278,7 +290,7 @@ function formatSessionDuration(minutes){
 function showShortcutSessions(sessions){
   clearShortcutSessions();
   if(sessions.length===1){
-    renderSleepSummary(sessions[0].summary,false);
+    renderSleepSummary(sessions[0].summary,false,sessions[0].intervals);
     return;
   }
   shortcutSessions=sessions;
@@ -316,9 +328,9 @@ function useShortcutSession(){
   if(!checked) return;
   const i=Number(checked.value);
   if(!Number.isInteger(i) || !shortcutSessions[i]) return;
-  const summary=shortcutSessions[i].summary;
-  clearShortcutSessions(); // 選択した集計値だけを残し、他の記録と日時ラベルは破棄する。
-  renderSleepSummary(summary,false);
+  const {summary,intervals}=shortcutSessions[i];
+  clearShortcutSessions(); // 選択した記録だけを残す。
+  renderSleepSummary(summary,false,intervals);
 }
 
 function clearFileImport(){
@@ -369,29 +381,33 @@ function updateDreamKeywordUI() {
   $("dream-keyword-sample").hidden = !sampleMode;
   $("real-notice").hidden = sampleMode && !hasKeyword;
   $("consent-text").textContent =
-    `${sampleMode ? "架空の睡眠の集計情報" : "自分自身の睡眠の集計情報"}${hasKeyword ? "と入力した夢のキーワード" : ""}をCloudflare WorkersおよびWorkers AIへ送信して、夢占いを生成することに同意します。利用条件と送信内容を確認しました。`;
+    `${sampleMode ? "架空の睡眠区間データと集計情報" : "自分自身の睡眠区間データ（実際の開始・終了日時、睡眠段階）と集計情報"}${hasKeyword ? "と入力した夢のキーワード" : ""}をCloudflare WorkersおよびWorkers AIへ送信して、夢占いを生成することに同意します。利用条件と送信内容を確認しました。`;
   $("ai-consent").checked = false;
+  $("gate-prompt").value = sleepSummary && sleepIntervals
+    ? JSON.stringify(aiInput(value.trim()),null,2) : "";
 }
 
 function renderSleepData(rows, isSample=false) {
-  renderSleepSummary(summarizeSleep(rows), isSample, isSample ? rows : null);
+  const intervals=normalizeIntervals(rows);
+  renderSleepSummary(summarizeSleep(intervals), isSample, intervals);
 }
-function renderSleepSummary(summary, isSample=false, sampleRows=null) {
+function renderSleepSummary(summary, isSample=false, intervals) {
+  if(!Array.isArray(intervals) || intervals.length!==summary.interval_count) throw new Error("睡眠区間データを取得できませんでした。");
   sleepSummary=summary;
+  sleepIntervals=intervals;
   if(sleepSummary.sleep_minutes <= 0) throw new Error("睡眠と判定された区間がありません。");
   sampleMode=isSample;
   $("sleep-count").textContent=`${summary.interval_count}区間を取得しました。睡眠と判定された時間：${sleepSummary.sleep_minutes}分。`;
-  // 実データの日時や元JSONは受信直後に集計し、結果画面にも残さない。
-  $("sleep-json").hidden=!isSample;
-  $("sleep-json").textContent=isSample ? JSON.stringify(sampleRows,null,2) : "";
-  $("sleep-data-heading").textContent=isSample ? "架空の睡眠データ" : "取得した睡眠データ（集計）";
+  // 送信データの確認は下記のtextareaに一元化する。
+  $("sleep-json").hidden=true;
+  $("sleep-json").textContent="";
+  $("sleep-data-heading").textContent=isSample ? "架空の睡眠データ" : "取得した睡眠データ（元データ・集計）";
   $("result-intro").textContent=`${isSample ? "架空の" : ""}眠りの記録から生まれた、創作の夢占いです。`;
-  $("gate-prompt").value=JSON.stringify(sleepSummary,null,2);
   $("gate-preview").open=!isSample;
   $("dream-keyword").value = "";
   updateDreamKeywordUI();
-  $("sleep-prompt").value=JSON.stringify(sleepSummary,null,2);
-  $("gate-summary").textContent=`${isSample ? "架空のデータ：" : "睡眠データ："}${summary.interval_count}区間（睡眠 ${summary.sleep_minutes}分）。この記録の集計情報と任意のキーワードを、同意後にAIに送信します。`;
+  $("sleep-prompt").value="";
+  $("gate-summary").textContent=`${isSample ? "架空のデータ：" : "睡眠データ："}${summary.interval_count}区間（睡眠 ${summary.sleep_minutes}分）。この記録の全区間（開始・終了日時、睡眠段階）、集計情報、任意のキーワードを、同意後にAIに送信します。`;
   $("gate-status").textContent="";
   $("ai-consent").checked=false;
   showView(gateView);
@@ -462,22 +478,28 @@ function structuredSummary(){
     }};
 }
 
+// AIに渡すJSONと同じキー・順序でプレビューを作成する。
+function aiInput(dreamKeyword=""){
+  return {sleep_intervals:sleepIntervals, sleep_summary:structuredSummary(),
+    ...(dreamKeyword ? {dream_keyword:dreamKeyword} : {})};
+}
+
 async function generateDream(){
-  if(!sleepSummary || requestController) return;
+  if(!sleepSummary || !sleepIntervals || requestController) return;
   if(!$("ai-consent").checked){$("gate-status").textContent="送信に同意してください。";return;}
   if(!API_ENDPOINT.startsWith("https://")){$("gate-status").textContent="AI接続先が未設定です。開発者がCloudflare WorkerのURLを設定してください。";return;}
-  const summary=structuredSummary();
   const mode=sampleMode ? "sample" : "real";
   const dreamKeyword=$("dream-keyword").value.trim();
   if ($("dream-keyword").value.length > 120) {
     $("gate-status").textContent="キーワードは120文字以内で入力してください。";
     return;
   }
+  const input=aiInput(dreamKeyword);
   const id=++generationId;
   const ctrl=new AbortController();requestController=ctrl;
   const timeout=setTimeout(()=>ctrl.abort(),135000);
   $("loading-title").textContent="夢の物語を準備中";
-  $("loading-message").textContent=dreamKeyword ? "AIが睡眠の集計情報と夢のキーワードから物語を創作しています…" : "AIが睡眠の集計情報から夢の物語を創作しています…";
+  $("loading-message").textContent=dreamKeyword ? "AIが睡眠区間・集計情報と夢のキーワードから物語を創作しています…" : "AIが睡眠区間と集計情報から夢の物語を創作しています…";
   $("loading-caption").textContent="ゆっくり深呼吸してお待ちください";
   showView(loadingView);
   try {
@@ -491,17 +513,20 @@ async function generateDream(){
         throw new Error("睡眠データの詳細に対応したWorkerがまだ反映されていません。先にWorkerを更新してください。");
       if(health.structured_dream_supported!==true)
         throw new Error("物語と解釈の分離に対応したWorkerがまだ反映されていません。先にWorkerを更新してください。");
+      if(health.sleep_intervals_supported!==true)
+        throw new Error("元の睡眠区間データに対応したWorkerがまだ反映されていません。先にWorkerを更新してください。");
       if(mode==="real" && health.sample_only!==false)
         throw new Error("実データの利用がまだ有効化されていません。架空データでお試しください。");
       if(dreamKeyword && health.keyword_supported!==true)
         throw new Error("Workerのキーワード対応版がまだ反映されていません。");
       if(id!==generationId || ctrl.signal.aborted) return;
     }
-    const response=await fetch(API_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({summary,mode,consent:true,...(dreamKeyword ? {dream_keyword:dreamKeyword} : {})}),signal:ctrl.signal,cache:"no-store",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer"});
+    const response=await fetch(API_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...input,mode,consent:true}),signal:ctrl.signal,cache:"no-store",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer"});
     const body=await response.json();
     if(!response.ok) throw new Error(body.error || "AIへの接続に失敗しました。");
     if(id!==generationId) return;
     $("result-intro").textContent = `${sampleMode ? "架空の" : ""}眠りの記録${dreamKeyword ? "と入力した夢のキーワード" : ""}から生まれた、創作の夢占いです。`;
+    $("sleep-prompt").value=JSON.stringify(input,null,2);
     renderResult(body.result,body.model);
     $("dream-keyword").value = "";
     updateDreamKeywordUI();
@@ -565,6 +590,7 @@ function reset() {
   if(requestController) requestController.abort();
   requestController=null;
   sleepSummary=null;
+  sleepIntervals=null;
   sampleMode=false;
   $("ai-consent").checked=false;
   $("gate-prompt").value="";
@@ -595,9 +621,9 @@ $("file-clear").addEventListener("click",clearFileImport);
 $("file-use").addEventListener("click",()=>{
   const selected=importedSessions[Number($("file-session").value)];
   if(!selected) return;
-  const summary=selected.summary;
+  const {summary,intervals}=selected;
   clearFileImport();
-  renderSleepSummary(summary,false);
+  renderSleepSummary(summary,false,intervals);
 });
 document.querySelector("#setup-button").addEventListener("click", openShortcutSetup);
 document.querySelector("#start-button").addEventListener("click", startShortcut);
