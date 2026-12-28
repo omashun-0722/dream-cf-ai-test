@@ -8,7 +8,7 @@
   <meta name="description" content="睡眠の集計情報から、Workers AIで夢の物語を創作する検証用デモです。">
   <title>自動夢占いデモ</title>
   <link rel="stylesheet" href="style.css?v=cf-ai-real-2">
-  <script src="script-dream-keyword-v5.js?v=20261229-file" defer></script>
+  <script src="script-dream-keyword-v5.js?v=20261229-features" defer></script>
   <style>
     .dream-keyword-panel { margin: 0 0 16px; padding: 14px; border: 1px solid var(--line, #e1e2d9); border-radius: 14px; background: #f7f7f1; }
     .dream-keyword-panel label { display: block; font-weight: 700; color: #41483e; }
@@ -27,7 +27,7 @@
         <span class="brand-mark" aria-hidden="true">☼</span>
         <span>自動夢占いデモ</span>
       </a>
-      <span class="header-note">Workers AI ファイル対応版</span>
+      <span class="header-note">Workers AI 睡眠集計拡張版</span>
     </header>
 
     <section class="view home-view" id="home-view">
@@ -64,7 +64,7 @@
       </button>
       <p class="setup-note" id="setup-note">実機検証はご自身の記録のみを使用してください。<br>iPhoneは専用ショートカットを設定してください。<br>ファイル読み込みは機種・OSを問いません。対応形式：CSV・JSON。<br>ZIPやメーカー固有の形式は未対応の場合があります。</p>
       <button class="secondary-button setup-button" id="sample-button" type="button">架空の睡眠データで試す</button>
-      <p class="privacy-note"><span aria-hidden="true">✳</span> ファイルは端末内で読み込みます。同意後、睡眠の集計値と任意で入力した夢のキーワードだけをCloudflare Workers AIへ送信します。日時・ファイル名・元の睡眠記録は送信しません。</p>
+      <p class="privacy-note"><span aria-hidden="true">✳</span> ファイルは端末内で読み込みます。同意後、睡眠の集計値と任意で入力した夢のキーワードだけをCloudflare Workers AIへ送信します。集計値には覚醒区間数、状態の切り替わり、割合、前半・中盤・後半の主な状態が含まれます。日時・ファイル名・元の睡眠記録は送信しません。</p>
       <p class="privacy-note" id="home-status" role="status"></p>
     </section>
 
@@ -76,7 +76,7 @@
         <details class="disclosure" id="gate-preview">
           <summary><span>AIへ送信する集計情報</span><span class="chevron" aria-hidden="true"></span></summary>
           <div class="sleep-data-panel">
-            <label for="gate-prompt">送信前の確認（日時・元のJSONは含みません）</label>
+            <label for="gate-prompt">送信前の確認（集計値・3区間の概要のみ。日時・元の記録は含みません）</label>
             <textarea id="gate-prompt" rows="9" readonly></textarea>
           </div>
         </details>
