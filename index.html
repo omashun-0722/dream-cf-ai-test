@@ -8,7 +8,14 @@
   <meta name="description" content="睡眠の集計情報から、Workers AIで夢の物語を創作する検証用デモです。">
   <title>自動夢占いデモ</title>
   <link rel="stylesheet" href="style.css?v=cf-ai-real-2">
-  <script src="script-paragraphs-v4.js" defer></script>
+  <script src="script-dream-keyword-v5.js" defer></script>
+  <style>
+    .dream-keyword-panel { margin: 0 0 16px; padding: 14px; border: 1px solid var(--line, #e1e2d9); border-radius: 14px; background: #f7f7f1; }
+    .dream-keyword-panel label { display: block; font-weight: 700; color: #41483e; }
+    .dream-keyword-panel textarea { display: block; width: 100%; box-sizing: border-box; margin: 8px 0; padding: 12px; border: 1px solid #d7dcd0; border-radius: 10px; color: #41483e; background: #fff; font: inherit; font-size: 16px; line-height: 1.65; resize: vertical; }
+    .dream-keyword-help { margin: 6px 0 0; font-size: 12px; line-height: 1.7; color: #686c63; }
+    .dream-keyword-count { font-size: 11px; color: #686c63; text-align: right; margin: 0; }
+  </style>
 </head>
 <body>
   <main class="app-shell">
@@ -40,7 +47,7 @@
       </button>
       <p class="setup-note" id="setup-note">実機検証はご自身の記録のみを使用してください。<br>専用ショートカットを設定してから実行してください。</p>
       <button class="secondary-button setup-button" id="sample-button" type="button">架空の睡眠データで試す</button>
-      <p class="privacy-note"><span aria-hidden="true">✳</span> 同意後、睡眠の集計値だけをCloudflare Workers AIへ送信します。日時や元の記録はAIには送信しません。</p>
+      <p class="privacy-note"><span aria-hidden="true">✳</span> 同意後、睡眠の集計値と任意で入力した夢のキーワードをCloudflare Workers AIへ送信します。日時や元の睡眠記録は送信しません。</p>
       <p class="privacy-note" id="home-status" role="status"></p>
     </section>
 
@@ -56,7 +63,14 @@
             <textarea id="gate-prompt" rows="9" readonly></textarea>
           </div>
         </details>
-        <p class="setup-note" id="real-notice" hidden>処理には外部サービスを利用します。集計値もプライバシーに関わる情報です。通常の推論では入力・出力を処理後に保存しない方針ですが、安全対策・法的義務などによる例外やIP等の運用メタデータの保持があります。ご自身のデータに限り、規約上送信できない保護対象医療情報は入力しないでください。<a href="https://developers.cloudflare.com/workers-ai/platform/data-usage/" target="_blank" rel="noopener noreferrer">データの取り扱い</a>・<a href="https://www.cloudflare.com/terms/" target="_blank" rel="noopener noreferrer">利用条件</a>をご確認ください。</p>
+        <div class="dream-keyword-panel">
+          <label for="dream-keyword">覚えている夢のキーワード（任意）</label>
+          <textarea id="dream-keyword" rows="3" maxlength="120" autocomplete="off" spellcheck="false" placeholder="例：友人と喧嘩していた、サッカー場にいた" aria-describedby="dream-keyword-help dream-keyword-count"></textarea>
+          <p id="dream-keyword-count" class="dream-keyword-count">0 / 120</p>
+          <p id="dream-keyword-help" class="dream-keyword-help">空欄でも生成できます。入力した文章は同意後にAIへ送信されます。本名・連絡先・住所・病歴など、個人情報や医療情報は入力しないでください。</p>
+          <p id="dream-keyword-sample" class="dream-keyword-help" hidden>架空データのテストでは、架空のキーワードを使ってください。</p>
+        </div>
+        <p class="setup-note" id="real-notice" hidden>処理には外部サービスを利用します。集計値や夢のキーワードもプライバシーに関わる情報です。通常の推論では入力・出力を処理後に保存しない方針ですが、安全対策・法的義務などによる例外やIP等の運用メタデータの保持があります。ご自身のデータに限り、規約上送信できない保護対象医療情報は入力しないでください。<a href="https://developers.cloudflare.com/workers-ai/platform/data-usage/" target="_blank" rel="noopener noreferrer">データの取り扱い</a>・<a href="https://www.cloudflare.com/terms/" target="_blank" rel="noopener noreferrer">利用条件</a>をご確認ください。</p>
         <label class="consent-label setup-button"><input type="checkbox" id="ai-consent"><span id="consent-text">送信内容を確認し、同意してください。</span></label>
         <button class="primary-button" id="generate-button" type="button">夢占いを生成　✦</button>
         <p id="gate-status" role="status"></p>
@@ -137,7 +151,7 @@
       </div>
 
       <p id="result-meta" class="demo-disclaimer"></p>
-      <p class="demo-disclaimer">夢の推測は睡眠データから創作したもので、実際の夢を断定するものではありません。</p>
+      <p class="demo-disclaimer">夢の推測は睡眠データと任意のキーワードをヒントに創作したもので、実際の夢を断定するものではありません。</p>
       <button class="secondary-button" id="reset-button" type="button">
         <span aria-hidden="true">↺</span> 最初からやり直す
       </button>
