@@ -8,12 +8,15 @@
   <meta name="description" content="睡眠の集計情報から、Workers AIで夢の物語を創作する検証用デモです。">
   <title>自動夢占いデモ</title>
   <link rel="stylesheet" href="style.css?v=cf-ai-real-2">
-  <script src="script-dream-keyword-v5.js" defer></script>
+  <script src="script-dream-keyword-v5.js?v=20261229-file" defer></script>
   <style>
     .dream-keyword-panel { margin: 0 0 16px; padding: 14px; border: 1px solid var(--line, #e1e2d9); border-radius: 14px; background: #f7f7f1; }
     .dream-keyword-panel label { display: block; font-weight: 700; color: #41483e; }
     .dream-keyword-panel textarea { display: block; width: 100%; box-sizing: border-box; margin: 8px 0; padding: 12px; border: 1px solid #d7dcd0; border-radius: 10px; color: #41483e; background: #fff; font: inherit; font-size: 16px; line-height: 1.65; resize: vertical; }
     .dream-keyword-help { margin: 6px 0 0; font-size: 12px; line-height: 1.7; color: #686c63; }
+    .sleep-file-panel { width:100%; box-sizing:border-box; margin: 12px 0 0; text-align:left; }
+    .sleep-file-panel p { margin:0 0 8px; overflow-wrap:anywhere; }
+    .sleep-file-panel select { display:block; width:100%; box-sizing:border-box; padding:10px; margin:8px 0; border-radius:10px; border:1px solid #d7dcd0; background:#fff; color:#41483e; font:inherit; font-size:16px; }
     .dream-keyword-count { font-size: 11px; color: #686c63; text-align: right; margin: 0; }
   </style>
 </head>
@@ -24,7 +27,7 @@
         <span class="brand-mark" aria-hidden="true">☼</span>
         <span>自動夢占いデモ</span>
       </a>
-      <span class="header-note">Workers AI 実機検証版</span>
+      <span class="header-note">Workers AI ファイル対応版</span>
     </header>
 
     <section class="view home-view" id="home-view">
@@ -39,15 +42,29 @@
       <h1>昨夜の眠りから<br>夢の物語を</h1>
       <p class="intro">睡眠のリズムをヒントに、<br>今日のあなたへの小さなメッセージをお届けします。</p>
       <button class="primary-button start-button" id="start-button" type="button">
-        <span>睡眠データを取得</span>
+        <span>iPhoneで睡眠データを取得</span>
         <span class="button-arrow" aria-hidden="true">→</span>
       </button>
-      <button class="secondary-button setup-button" id="setup-button" type="button">
-        <span aria-hidden="true">⚙</span> 初期設定（初めての方はこちら）
+      <button class="primary-button setup-button" id="file-start" type="button">
+        <span>Android・ファイルで読み込む</span><span class="button-arrow" aria-hidden="true">→</span>
       </button>
-      <p class="setup-note" id="setup-note">実機検証はご自身の記録のみを使用してください。<br>専用ショートカットを設定してから実行してください。</p>
+      <input type="file" id="sleep-file" accept=".csv,.json,text/csv,application/json" hidden>
+      <div class="dream-keyword-panel sleep-file-panel" id="file-panel" hidden>
+        <p id="file-status" role="status"></p>
+        <div id="file-options" hidden>
+          <label for="file-session">使用する睡眠記録</label>
+          <select id="file-session"></select>
+          <p class="dream-keyword-help">記録の日時は端末のタイムゾーンで表示します。日付のない時刻やタイムゾーンなしの日時は共通形式では読み込めません。</p>
+          <button class="secondary-button setup-button" id="file-use" type="button">この記録で進む</button>
+        </div>
+        <button class="secondary-button setup-button" id="file-clear" type="button">取り消す</button>
+      </div>
+      <button class="secondary-button setup-button" id="setup-button" type="button">
+        <span aria-hidden="true">⚙</span> iPhoneの初期設定（初めての方はこちら）
+      </button>
+      <p class="setup-note" id="setup-note">実機検証はご自身の記録のみを使用してください。<br>iPhoneは専用ショートカットを設定してください。<br>ファイル読み込みは機種・OSを問いません。対応形式：CSV・JSON。<br>ZIPやメーカー固有の形式は未対応の場合があります。</p>
       <button class="secondary-button setup-button" id="sample-button" type="button">架空の睡眠データで試す</button>
-      <p class="privacy-note"><span aria-hidden="true">✳</span> 同意後、睡眠の集計値と任意で入力した夢のキーワードをCloudflare Workers AIへ送信します。日時や元の睡眠記録は送信しません。</p>
+      <p class="privacy-note"><span aria-hidden="true">✳</span> ファイルは端末内で読み込みます。同意後、睡眠の集計値と任意で入力した夢のキーワードだけをCloudflare Workers AIへ送信します。日時・ファイル名・元の睡眠記録は送信しません。</p>
       <p class="privacy-note" id="home-status" role="status"></p>
     </section>
 
