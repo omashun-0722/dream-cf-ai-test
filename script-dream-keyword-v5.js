@@ -66,10 +66,25 @@ function summarizeSleep(rows) {
   if (span > 48*3600000) throw new Error("取得期間が長すぎます。一晩程度（最大48時間）に絞ってください。");
   const ms = Object.fromEntries(Object.keys(stageLabels).map(k=>[k,0]));
   let gap=0, overlap=0;
+  const knownStages=["core","deep","rem","awake","asleep"];
+  const sleepStages=["core","deep","rem","asleep"];
+  const phaseTotals=Array.from({length:3},()=>Object.fromEntries(knownStages.map(k=>[k,0])));
+  let previous=null, awakeEpisodes=0, transitions=0;
+  function countSlice(stage,a,b) {
+    if(stage==="awake" && previous!=="awake") awakeEpisodes++;
+    if(knownStages.includes(stage) && knownStages.includes(previous) && stage!==previous) transitions++;
+    previous=knownStages.includes(stage)?stage:null;
+    if(!knownStages.includes(stage)) return;
+    for(let i=0;i<3;i++){
+      const start=points[0]+span*i/3, end=points[0]+span*(i+1)/3;
+      const duration=Math.max(0,Math.min(b,end)-Math.max(a,start));
+      phaseTotals[i][stage]+=duration;
+    }
+  }
   for(let i=0;i<points.length-1;i++) {
     const a=points[i], b=points[i+1], d=b-a;
     const active=intervals.filter(r=>r.s<=a && r.e>=b);
-    if(!active.length){gap+=d;continue;}
+    if(!active.length){gap+=d;countSlice(null,a,b);continue;}
     if(active.length>1) overlap+=d;
     const set=new Set(active.map(r=>r.stage));
     const detailed=["core","deep","rem","awake"].filter(k=>set.has(k));
@@ -81,13 +96,33 @@ function summarizeSleep(rows) {
     else if(set.has("unknown")) stage="unknown";
     else stage="inBed";
     ms[stage]+=d;
+    countSlice(stage,a,b);
   }
   const round=m=>Math.round(m/60000*10)/10;
   const sleep=ms.core+ms.deep+ms.rem+ms.asleep;
   const covered=span-gap;
+  const stageMinutes=Object.fromEntries(Object.entries(ms).map(([k,v])=>[k,round(v)]));
+  const percentDenominator=sleepStages.reduce((sum,k)=>sum+stageMinutes[k],0);
+  const percentages=Object.fromEntries(sleepStages.map(k=>[
+    k,percentDenominator>0?Math.round(stageMinutes[k]/percentDenominator*1000)/10:0
+  ]));
+  const phases=phaseTotals.map(t=>{
+    const measured=Object.values(t).reduce((a,b)=>a+b,0);
+    // 記録の3分の1ごと。既知の状態が半分未満なら判定しない。
+    if(measured<=0 || measured+0.001<span/6) return "unavailable";
+    const highest=Math.max(...Object.values(t));
+    const top=knownStages.filter(k=>Math.abs(t[k]-highest)<0.001);
+    return top.length===1?top[0]:"mixed";
+  });
   return {interval_count:rows.length, span_minutes:round(span), recorded_minutes:round(covered),
     sleep_minutes:round(sleep), gap_minutes:round(gap), overlap_minutes:round(overlap),
-    stage_minutes:Object.fromEntries(Object.entries(ms).map(([k,v])=>[k,round(v)]))};
+    stage_minutes:stageMinutes,
+    features:{
+      awake_episode_count:awakeEpisodes,
+      stage_transition_count:transitions,
+      sleep_stage_percentages:percentages,
+      phase_dominant_stages:phases
+    }};
 }
 
 // ファイルはブラウザ内だけで読み取る。名前・日時・元のデータは送信しない。
@@ -316,6 +351,20 @@ function formatDreamPrediction(prediction) {
   return parts.filter(Boolean).join("\n\n");
 }
 
+function displaySleepFeatures(summary){
+  const f=summary.features;
+  if(!f) return [];
+  const label=k=>k==="unavailable"?"判定不可":k==="mixed"?"同率":stageLabels[k]||"不明";
+  const percentItems=Object.entries(f.sleep_stage_percentages);
+  const pct=percentItems.reduce((sum,[,v])=>sum+v,0)>0
+    ? percentItems.map(([k,v])=>`${label(k)} ${v}%`).join("、") : "集計不可";
+  return [
+    `記録上の連続覚醒区間：${f.awake_episode_count}回、隣接する既知の睡眠・覚醒状態の切り替わり：${f.stage_transition_count}回。`,
+    `睡眠時間に占める割合（覚醒等を除く）：${pct}。`,
+    `記録の前半／中盤／後半で最も長く記録された状態：${f.phase_dominant_stages.map(label).join(" → ")}。`
+  ];
+}
+
 function renderResult(result, model) {
   const s=sleepSummary;
   const prediction = $("prediction-text");
@@ -330,11 +379,13 @@ function renderResult(result, model) {
   appendListItems($("evidence-list"),[
     `記録範囲：${s.span_minutes}分、睡眠と判定された時間：${s.sleep_minutes}分（覚醒・就床のみ・不明区間を除外）。`,
     `記録された区分別時間：${Object.entries(s.stage_minutes).filter(([,v])=>v>0).map(([k,v])=>`${stageLabels[k]} ${v}分`).join("、")}。`,
+    ...displaySleepFeatures(s),
     ...result.evidence]);
   appendListItems($("caveats-list"),[
     `記録なし：${s.gap_minutes}分、重複があった時間：${s.overlap_minutes}分。重複は二重計上せず、矛盾する区分は判定不能としました。`,
     "ヘルスケアの計測値は推定値です。実際の夢・心理状態・健康状態を判定するものではありません。",
     "検索範囲内の記録を集計しています。一晩分とは限りません。表示値は小数第1位に丸めています。",
+    "覚醒区間数は連続する覚醒の記録をまとめた数で、実際に起きた回数とは限りません。切り替わりは連続した既知の区間のみ数えています。推移は記録範囲を3等分して最長の状態を示した概要です。",
     ...result.caveats]);
   $("result-meta").textContent=`${sampleMode ? "架空データによるテスト ／ " : ""}生成モデル：${model || "Cloudflare Workers AI"}`;
   showView(resultView);
@@ -345,7 +396,13 @@ function structuredSummary(){
   const s=sleepSummary;
   return {interval_count:s.interval_count,span_minutes:s.span_minutes,recorded_minutes:s.recorded_minutes,
     sleep_minutes:s.sleep_minutes,gap_minutes:s.gap_minutes,overlap_minutes:s.overlap_minutes,
-    stage_minutes:Object.fromEntries(Object.keys(stageLabels).map(k=>[k,s.stage_minutes[k]]))};
+    stage_minutes:Object.fromEntries(Object.keys(stageLabels).map(k=>[k,s.stage_minutes[k]])),
+    features:{
+      awake_episode_count:s.features.awake_episode_count,
+      stage_transition_count:s.features.stage_transition_count,
+      sleep_stage_percentages:Object.fromEntries(["core","deep","rem","asleep"].map(k=>[k,s.features.sleep_stage_percentages[k]])),
+      phase_dominant_stages:[...s.features.phase_dominant_stages]
+    }};
 }
 
 async function generateDream(){
@@ -368,11 +425,13 @@ async function generateDream(){
   showView(loadingView);
   try {
     // 実データを送信する前に、個人情報を含まないヘルスチェックで許可状態を確認する。
-    if(mode==="real" || dreamKeyword){
+    {
       const check=await fetch(new URL("/",API_ENDPOINT).href,{method:"GET",signal:ctrl.signal,cache:"no-store",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer"});
       const health=await check.json();
       if(!check.ok || health.status!=="ready" || health.version!=="dream-cf-ai-v2-real")
         throw new Error("Workerの接続設定を確認してください。");
+      if(health.sleep_features_supported!==true)
+        throw new Error("睡眠データの詳細に対応したWorkerがまだ反映されていません。先にWorkerを更新してください。");
       if(mode==="real" && health.sample_only!==false)
         throw new Error("実データの利用がまだ有効化されていません。架空データでお試しください。");
       if(dreamKeyword && health.keyword_supported!==true)
