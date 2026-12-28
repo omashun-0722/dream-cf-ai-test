@@ -113,9 +113,34 @@ function renderSleepData(rows, isSample=false) {
   window.scrollTo({top:0,behavior:"smooth"});
 }
 
+// 注意書き・物語・最後の解釈を、表示時に3つの段落へ分ける。
+function formatDreamPrediction(prediction) {
+  const text = String(prediction ?? "").trim();
+  const notice = "睡眠データから創作的に推測した夢で、実際の夢の記録ではありません。";
+  const parts = [];
+  let story = text;
+  if (story.startsWith(notice)) {
+    parts.push(notice);
+    story = story.slice(notice.length).trim();
+  }
+
+  // 最後の一文の直前にある句点などを探す。元の文章の内容は変更しない。
+  const boundaries = [...story.matchAll(/[。！？!?]+[」』）】”’]*/gu)];
+  const boundary = boundaries.reverse().find(m => story.slice(m.index + m[0].length).trim());
+  if (boundary) {
+    const i = boundary.index + boundary[0].length;
+    parts.push(story.slice(0, i).trim(), story.slice(i).trim());
+  } else if (story) {
+    parts.push(story);
+  }
+  return parts.filter(Boolean).join("\n\n");
+}
+
 function renderResult(result, model) {
   const s=sleepSummary;
-  $("prediction-text").textContent=result.prediction;
+  const prediction = $("prediction-text");
+  prediction.style.whiteSpace = "pre-line";
+  prediction.textContent = formatDreamPrediction(result.prediction);
   appendListItems($("advice-list"),result.advice);
   appendListItems($("evidence-list"),[
     `記録範囲：${s.span_minutes}分、睡眠と判定された時間：${s.sleep_minutes}分（覚醒・就床のみ・不明区間を除外）。`,
@@ -194,7 +219,7 @@ function openShortcutSetup() {
     url = new URL(SHORTCUT_SHARE_URL);
     if (url.origin !== "https://www.icloud.com" || !/^\/shortcuts\/[a-zA-Z0-9]+\/?$/.test(url.pathname)) throw new Error();
   } catch {
-    homeStatus.textContent = "Cloudflare版の共有リンクは準備中です。既存ショートカットを複製して「夢占い睡眠取得CFAI」とし、新しいURLを設定してください。";
+    homeStatus.textContent = "Cloudflare版の共有リンクは準備中です。既存ショートカットを複製して「夢占い睡眠取得AI」とし、新しいURLを設定してください。";
     return;
   }
   location.assign(url.href);
