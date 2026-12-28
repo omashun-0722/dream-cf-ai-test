@@ -1,6 +1,5 @@
-// 初回検証は架空データ専用。実データ対応は別途実施する。
-const SAMPLE_ONLY = true; // 実データ版ではWorker・画面の案内・ショートカットも合わせて変更する。
-// 将来作成するCloudflare版専用ショートカット名。
+// 実機検証版。実データは利用者の同意とWorkerの有効化が必要。
+// Cloudflare版専用ショートカット名。
 const SHORTCUT_NAME = "夢占い睡眠取得CFAI";
 // 作成・動作確認後に発行したiCloud共有リンクをここに貼り付ける。
 const SHORTCUT_SHARE_URL = ""; // AI版ショートカットの共有リンクを発行後に設定
@@ -12,7 +11,6 @@ const homeView = document.querySelector("#home-view");
 const loadingView = document.querySelector("#loading-view");
 const resultView = document.querySelector("#result-view");
 const homeStatus = document.querySelector("#home-status");
-let sleepData = null;
 let sleepSummary = null;
 let sampleMode = false;
 let requestController = null;
@@ -92,12 +90,21 @@ function summarizeSleep(rows) {
 }
 
 function renderSleepData(rows, isSample=false) {
-  if(SAMPLE_ONLY && !isSample) throw new Error("現在は架空データ専用です。");
-  sleepData=rows;
   sleepSummary=summarizeSleep(rows);
+  if(sleepSummary.sleep_minutes <= 0) throw new Error("睡眠と判定された区間がありません。");
   sampleMode=isSample;
   $("sleep-count").textContent=`${rows.length}区間を取得しました。睡眠と判定された時間：${sleepSummary.sleep_minutes}分。`;
-  $("sleep-json").textContent=JSON.stringify(rows,null,2);
+  // 実データの日時や元JSONは受信直後に集計し、結果画面にも残さない。
+  $("sleep-json").hidden=!isSample;
+  $("sleep-json").textContent=isSample ? JSON.stringify(rows,null,2) : "";
+  $("sleep-data-heading").textContent=isSample ? "架空の睡眠データ" : "取得した睡眠データ（集計）";
+  $("result-intro").textContent=`${isSample ? "架空の" : ""}眠りの記録から生まれた、創作の夢占いです。`;
+  $("gate-prompt").value=JSON.stringify(sleepSummary,null,2);
+  $("gate-preview").open=!isSample;
+  $("real-notice").hidden=isSample;
+  $("consent-text").textContent=isSample
+    ? "架空の睡眠の集計情報をCloudflare Workers AIへ送信して、夢占いを生成することに同意します。"
+    : "自分自身の睡眠の集計情報をCloudflare WorkersおよびWorkers AIへ送信することに同意します。利用条件と送信内容を確認しました。";
   $("sleep-prompt").value=JSON.stringify(sleepSummary,null,2);
   $("gate-summary").textContent=`${isSample ? "架空のデータ：" : "睡眠データ："}${rows.length}区間を取得しました。集計情報だけをAIに送信します。`;
   $("gate-status").textContent="";
@@ -124,20 +131,36 @@ function renderResult(result, model) {
   window.scrollTo({top:0,behavior:"smooth"});
 }
 
+function structuredSummary(){
+  const s=sleepSummary;
+  return {interval_count:s.interval_count,span_minutes:s.span_minutes,recorded_minutes:s.recorded_minutes,
+    sleep_minutes:s.sleep_minutes,gap_minutes:s.gap_minutes,overlap_minutes:s.overlap_minutes,
+    stage_minutes:Object.fromEntries(Object.keys(stageLabels).map(k=>[k,s.stage_minutes[k]]))};
+}
+
 async function generateDream(){
   if(!sleepSummary || requestController) return;
-  if(SAMPLE_ONLY && !sampleMode){$("gate-status").textContent="架空の睡眠データでお試しください。";return;}
   if(!$("ai-consent").checked){$("gate-status").textContent="送信に同意してください。";return;}
   if(!API_ENDPOINT.startsWith("https://")){$("gate-status").textContent="AI接続先が未設定です。開発者がCloudflare WorkerのURLを設定してください。";return;}
+  const summary=structuredSummary();
+  const mode=sampleMode ? "sample" : "real";
   const id=++generationId;
   const ctrl=new AbortController();requestController=ctrl;
-  const timeout=setTimeout(()=>ctrl.abort(),85000);
+  const timeout=setTimeout(()=>ctrl.abort(),90000);
   $("loading-title").textContent="夢の物語を準備中";
   $("loading-message").textContent="AIが睡眠の集計情報から夢の物語を創作しています…";
   $("loading-caption").textContent="ゆっくり深呼吸してお待ちください";
   showView(loadingView);
   try {
-    const response=await fetch(API_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({summary:sleepSummary}),signal:ctrl.signal,cache:"no-store",credentials:"omit",redirect:"error"});
+    // 実データを送信する前に、個人情報を含まないヘルスチェックで許可状態を確認する。
+    if(mode==="real"){
+      const check=await fetch(new URL("/",API_ENDPOINT).href,{method:"GET",signal:ctrl.signal,cache:"no-store",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer"});
+      const health=await check.json();
+      if(!check.ok || health.status!=="ready" || health.version!=="dream-cf-ai-v2-real" || health.sample_only!==false)
+        throw new Error("実データの利用がまだ有効化されていません。架空データでお試しください。");
+      if(id!==generationId || ctrl.signal.aborted) return;
+    }
+    const response=await fetch(API_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({summary,mode,consent:true}),signal:ctrl.signal,cache:"no-store",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer"});
     const body=await response.json();
     if(!response.ok) throw new Error(body.error || "AIへの接続に失敗しました。");
     if(id!==generationId) return;
@@ -154,30 +177,24 @@ function receiveSleepData() {
   if (!hash.startsWith("#sleep=")) return;
   // 健康データをURLに残さない（サーバーへはフラグメントを送信しない）。
   history.replaceState(null, "", location.pathname + location.search);
-  if(SAMPLE_ONLY){
-    reset();
-    homeStatus.textContent="この検証版では実際の睡眠データを使用しません。架空の睡眠データでお試しください。";
-    return;
-  }
   try {
     if (hash.length > 300000) throw new Error("受信データが大きすぎます。");
-    if(requestController) reset();
+    reset();
     renderSleepData(parseSleepData(decodeURIComponent(hash.slice(7))));
   } catch (error) {
     reset();
-    homeStatus.textContent = `受信できませんでした：${error.message}`;
+    homeStatus.textContent = error instanceof SyntaxError || error instanceof URIError ? "受信できませんでした：睡眠データの形式が不正です。" : `受信できませんでした：${error.message}`;
   }
 }
 
 function openShortcutSetup() {
   homeStatus.textContent = "";
-  if(SAMPLE_ONLY){homeStatus.textContent="現在は架空データ専用です。";return;}
   let url;
   try {
     url = new URL(SHORTCUT_SHARE_URL);
     if (url.origin !== "https://www.icloud.com" || !/^\/shortcuts\/[a-zA-Z0-9]+\/?$/.test(url.pathname)) throw new Error();
   } catch {
-    homeStatus.textContent = "AI版の初期設定リンクは準備中です。今は「架空の睡眠データで試す」をご利用ください。";
+    homeStatus.textContent = "Cloudflare版の共有リンクは準備中です。既存ショートカットを複製して「夢占い睡眠取得CFAI」とし、新しいURLを設定してください。";
     return;
   }
   location.assign(url.href);
@@ -185,7 +202,6 @@ function openShortcutSetup() {
 
 function startShortcut() {
   homeStatus.textContent = "";
-  if(SAMPLE_ONLY){homeStatus.textContent="現在は架空データ専用です。";return;}
   if (!/^https?:$/.test(location.protocol)) {
     homeStatus.textContent = "HTTPまたはHTTPSで公開したページをiPhoneのSafariで開いてください。";
     return;
@@ -204,13 +220,16 @@ function reset() {
   ++generationId;
   if(requestController) requestController.abort();
   requestController=null;
-  sleepData = null;
   sleepSummary=null;
   sampleMode=false;
   $("ai-consent").checked=false;
+  $("gate-prompt").value="";
+  $("gate-preview").open=false;
+  $("real-notice").hidden=true;
   $("gate-status").textContent="";
   $("result-meta").textContent="";
   document.querySelector("#sleep-json").textContent = "";
+  document.querySelector("#sleep-json").hidden=true;
   document.querySelector("#sleep-prompt").value = "";
   document.querySelector("#copy-status").textContent = "";
   document.querySelector("#sleep-count").textContent = "";
@@ -247,4 +266,5 @@ $("sample-button").addEventListener("click",()=>{
   renderSleepData(rows,true);
 });
 window.addEventListener("hashchange", receiveSleepData);
+window.addEventListener("pagehide", () => { if(sleepSummary || requestController) reset(); });
 receiveSleepData();

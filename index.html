@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f8f6ef">
-  <meta name="description" content="架空の睡眠データから、Workers AIで夢の物語を創作する検証用デモです。">
+  <meta name="description" content="睡眠の集計情報から、Workers AIで夢の物語を創作する検証用デモです。">
   <title>自動夢占いデモ</title>
-  <link rel="stylesheet" href="style.css?v=cf-ai-sample-1">
-  <script src="script.js?v=cf-ai-sample-1" defer></script>
+  <link rel="stylesheet" href="style.css?v=cf-ai-real-2">
+  <script src="script.js?v=cf-ai-real-2" defer></script>
 </head>
 <body>
   <main class="app-shell">
@@ -16,7 +17,7 @@
         <span class="brand-mark" aria-hidden="true">☼</span>
         <span>自動夢占いデモ</span>
       </a>
-      <span class="header-note">Workers AI 検証版</span>
+      <span class="header-note">Workers AI 実機検証版</span>
     </header>
 
     <section class="view home-view" id="home-view">
@@ -30,16 +31,16 @@
       <p class="eyebrow">A GENTLE MORNING RITUAL</p>
       <h1>昨夜の眠りから<br>夢の物語を</h1>
       <p class="intro">睡眠のリズムをヒントに、<br>今日のあなたへの小さなメッセージをお届けします。</p>
-      <button class="primary-button start-button" id="start-button" type="button" hidden>
+      <button class="primary-button start-button" id="start-button" type="button">
         <span>睡眠データを取得</span>
         <span class="button-arrow" aria-hidden="true">→</span>
       </button>
-      <button class="secondary-button setup-button" id="setup-button" type="button" hidden>
+      <button class="secondary-button setup-button" id="setup-button" type="button">
         <span aria-hidden="true">⚙</span> 初期設定（初めての方はこちら）
       </button>
-      <p class="setup-note" id="setup-note">現在は架空データのみで検証します。<br>実際の睡眠データは取得・送信しません。</p>
-      <button class="primary-button setup-button" id="sample-button" type="button">架空の睡眠データで試す</button>
-      <p class="privacy-note"><span aria-hidden="true">✳</span> Cloudflare Workers AIに架空の集計情報だけを送信して、夢占いを生成します。</p>
+      <p class="setup-note" id="setup-note">実機検証はご自身の記録のみを使用してください。<br>専用ショートカットを設定してから実行してください。</p>
+      <button class="secondary-button setup-button" id="sample-button" type="button">架空の睡眠データで試す</button>
+      <p class="privacy-note"><span aria-hidden="true">✳</span> 同意後、睡眠の集計値だけをCloudflare Workers AIへ送信します。日時や元の記録はAIには送信しません。</p>
       <p class="privacy-note" id="home-status" role="status"></p>
     </section>
 
@@ -48,7 +49,15 @@
       <h1>夢の物語を準備する</h1>
       <p id="gate-summary" class="intro"></p>
       <div class="main-card gate-card">
-        <label class="consent-label"><input type="checkbox" id="ai-consent"> 架空の睡眠の集計情報をCloudflare Workers AIに送信して、夢占いを生成することに同意します。今回の検証では実際の睡眠記録・日時・氏名は送信しません。</label>
+        <details class="disclosure" id="gate-preview">
+          <summary><span>AIへ送信する集計情報</span><span class="chevron" aria-hidden="true"></span></summary>
+          <div class="sleep-data-panel">
+            <label for="gate-prompt">送信前の確認（日時・元のJSONは含みません）</label>
+            <textarea id="gate-prompt" rows="9" readonly></textarea>
+          </div>
+        </details>
+        <p class="setup-note" id="real-notice" hidden>処理には外部サービスを利用します。集計値もプライバシーに関わる情報です。通常の推論では入力・出力を処理後に保存しない方針ですが、安全対策・法的義務などによる例外やIP等の運用メタデータの保持があります。ご自身のデータに限り、規約上送信できない保護対象医療情報は入力しないでください。<a href="https://developers.cloudflare.com/workers-ai/platform/data-usage/" target="_blank" rel="noopener noreferrer">データの取り扱い</a>・<a href="https://www.cloudflare.com/terms/" target="_blank" rel="noopener noreferrer">利用条件</a>をご確認ください。</p>
+        <label class="consent-label setup-button"><input type="checkbox" id="ai-consent"><span id="consent-text">送信内容を確認し、同意してください。</span></label>
         <button class="primary-button" id="generate-button" type="button">夢占いを生成　✦</button>
         <p id="gate-status" role="status"></p>
         <button class="secondary-button" id="gate-back" type="button">最初に戻る</button>
@@ -72,7 +81,7 @@
       <div class="result-heading">
         <p class="eyebrow">YOUR MORNING DREAM</p>
         <h1>今日の夢だより</h1>
-        <p>架空の眠りの記録から生まれた、創作の夢占いです。</p>
+        <p id="result-intro">眠りの記録から生まれた、創作の夢占いです。</p>
       </div>
 
       <article class="main-card">
@@ -105,13 +114,13 @@
         <details class="disclosure">
           <summary>
             <span class="section-number section-number-sage">4</span>
-            <span>架空の睡眠データ</span>
+            <span id="sleep-data-heading">取得した睡眠データ</span>
             <span class="chevron" aria-hidden="true"></span>
           </summary>
           <div class="sleep-data-panel">
             <p id="sleep-count"></p>
-            <pre id="sleep-json"></pre>
-            <label for="sleep-prompt">AIへ送信する集計情報（確認用）</label>
+            <pre id="sleep-json" hidden></pre>
+            <label for="sleep-prompt">AIへ送信した集計情報（確認用）</label>
             <textarea id="sleep-prompt" rows="6" readonly></textarea>
             <button class="secondary-button" id="copy-prompt" type="button">集計情報をコピー</button>
             <p id="copy-status" role="status"></p>
