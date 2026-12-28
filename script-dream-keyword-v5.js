@@ -328,27 +328,14 @@ function renderSleepSummary(summary, isSample=false, sampleRows=null) {
   window.scrollTo({top:0,behavior:"smooth"});
 }
 
-// 注意書き・物語・最後の解釈を、表示時に3つの段落へ分ける。
-function formatDreamPrediction(prediction) {
-  const text = String(prediction ?? "").trim();
-  const notice = "睡眠データから創作的に推測した夢で、実際の夢の記録ではありません。";
-  const parts = [];
-  let story = text;
-  if (story.startsWith(notice)) {
-    parts.push(notice);
-    story = story.slice(notice.length).trim();
+// 注意文は固定し、AIから独立して受け取った本文と解釈をそのまま表示する。
+const DREAM_NOTICE = "睡眠データから創作的に推測した夢で、実際の夢の記録ではありません。";
+function getDreamParagraphs(result) {
+  if (!result || typeof result.story !== "string" || !result.story.trim() ||
+      typeof result.interpretation !== "string" || !result.interpretation.trim()) {
+    throw new Error("AIから夢の物語と解釈の両方を取得できませんでした。再度お試しください。");
   }
-
-  // 最後の一文の直前にある句点などを探す。元の文章の内容は変更しない。
-  const boundaries = [...story.matchAll(/[。！？!?]+[」』）】”’]*/gu)];
-  const boundary = boundaries.reverse().find(m => story.slice(m.index + m[0].length).trim());
-  if (boundary) {
-    const i = boundary.index + boundary[0].length;
-    parts.push(story.slice(0, i).trim(), story.slice(i).trim());
-  } else if (story) {
-    parts.push(story);
-  }
-  return parts.filter(Boolean).join("\n\n");
+  return [DREAM_NOTICE, result.story.trim(), result.interpretation.trim()];
 }
 
 function displaySleepFeatures(summary){
@@ -369,7 +356,7 @@ function renderResult(result, model) {
   const s=sleepSummary;
   const prediction = $("prediction-text");
   // HTMLのbr要素を使う。空白文字の描画に依存せず、AI出力は必ずテキストノードにする。
-  const parts = formatDreamPrediction(result.prediction).split("\n\n");
+  const parts = getDreamParagraphs(result);
   prediction.replaceChildren();
   parts.forEach((part, i) => {
     if (i > 0) prediction.append(document.createElement("br"), document.createElement("br"));
@@ -432,6 +419,8 @@ async function generateDream(){
         throw new Error("Workerの接続設定を確認してください。");
       if(health.sleep_features_supported!==true)
         throw new Error("睡眠データの詳細に対応したWorkerがまだ反映されていません。先にWorkerを更新してください。");
+      if(health.structured_dream_supported!==true)
+        throw new Error("物語と解釈の分離に対応したWorkerがまだ反映されていません。先にWorkerを更新してください。");
       if(mode==="real" && health.sample_only!==false)
         throw new Error("実データの利用がまだ有効化されていません。架空データでお試しください。");
       if(dreamKeyword && health.keyword_supported!==true)
@@ -443,9 +432,9 @@ async function generateDream(){
     if(!response.ok) throw new Error(body.error || "AIへの接続に失敗しました。");
     if(id!==generationId) return;
     $("result-intro").textContent = `${sampleMode ? "架空の" : ""}眠りの記録${dreamKeyword ? "と入力した夢のキーワード" : ""}から生まれた、創作の夢占いです。`;
+    renderResult(body.result,body.model);
     $("dream-keyword").value = "";
     updateDreamKeywordUI();
-    renderResult(body.result,body.model);
   } catch(e){
     if(id!==generationId) return;
     $("gate-status").textContent=e.name==="AbortError" ? "AIの応答が時間内にありませんでした。再度お試しください。" : (e instanceof TypeError ? "接続に失敗しました。通信状況やWorkerの設定を確認してください。" : e.message);
