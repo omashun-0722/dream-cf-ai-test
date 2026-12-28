@@ -2,7 +2,7 @@
 // Cloudflare版専用ショートカット名。
 const SHORTCUT_NAME = "夢占い睡眠取得AI";
 // 作成・動作確認後に発行したiCloud共有リンクをここに貼り付ける。
-const SHORTCUT_SHARE_URL = ""; // AI版ショートカットの共有リンクを発行後に設定
+const SHORTCUT_SHARE_URL = "https://www.icloud.com/shortcuts/498d0024ea594d048957c4ccf5fccf04"; // AI版ショートカットの共有リンクを発行後に設定
 // CloudflareでWorkerをデプロイしたら、発行されたHTTPSのURLに変更する。
 const API_ENDPOINT = "https://dream-fortune-cf-ai.shishamo034.workers.dev/api/dream";
 const $ = id => document.getElementById(id);
